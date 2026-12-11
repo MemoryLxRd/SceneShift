@@ -1,0 +1,5 @@
+PySide6-Essentials
+pycaw
+comtypes
+keyboard
+psutil

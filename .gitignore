@@ -1,0 +1,22 @@
+# Python / venv
+.venv/
+__pycache__/
+*.py[cod]
+
+# PyInstaller build artifacts & binaries
+build/
+dist/
+dist_new/
+release/
+*.spec
+platform-tools/
+adb.exe
+AdbWinApi.dll
+AdbWinUsbApi.dll
+
+# Local runtime files
+sceneshift.log
+switcher.log
+config.json
+build.log
+*.log
