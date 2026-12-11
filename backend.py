@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """
 Работа со звуком, экранами (DisplaySwitch + WinAPI CCD), локальной сетью (ADB/WoL) и Steam.
 """

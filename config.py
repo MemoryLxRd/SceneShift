@@ -117,16 +117,26 @@ def find_profile(cfg: dict, pid: str) -> dict | None:
     return None
 
 
-def profile_subtitle(prof: dict) -> str:
+def profile_subtitle(prof: dict, lang: str = "ru") -> str:
     """Короткая подпись экрана для UI/OSD без захардкоженных имён."""
+    from ui.i18n import tr
+
     dm = prof.get("display_mode")
     if dm == "none":
-        return "Только звук"
+        return tr(lang, "sub_audio_only")
     if dm == "topology" and isinstance(prof.get("topology_data"), dict):
-        return prof["topology_data"].get("label") or "Сохранённая раскладка"
+        return prof["topology_data"].get("label") or tr(lang, "sub_saved_layout")
     if prof.get("kind") == "stream":
-        return "Виртуальный экран (стриминг)"
-    return "2-й экран" if prof.get("simple_display") == "external" else "1-й экран"
+        return tr(lang, "sub_virtual_stream")
+    return tr(lang, "sub_2nd_display") if prof.get("simple_display") == "external" else tr(lang, "sub_1st_display")
+
+
+_EN_DEFAULT_TITLES = {
+    "pc_soundbar": ("Primary Monitor + Speakers", "Speakers"),
+    "pc_headphones": ("Primary Monitor + Headphones", "Headphones"),
+    "tv_audio": ("TV + TV Audio", "TV Audio"),
+    "tv_airpods": ("TV + Wireless Headphones", "BT Audio"),
+}
 
 
 def load_config() -> dict:
@@ -138,6 +148,11 @@ def load_config() -> dict:
         with open(CONFIG_PATH, encoding="utf-8") as f:
             data = json.load(f)
     except FileNotFoundError:
+        if cfg["language"] == "en":
+            for p in cfg["profiles"]:
+                en_t = _EN_DEFAULT_TITLES.get(p.get("id", ""))
+                if en_t:
+                    p["title"], p["short_title"] = en_t
         return cfg
     except Exception as e:  # noqa: BLE001
         log.error("config.json повреждён: %s", e)

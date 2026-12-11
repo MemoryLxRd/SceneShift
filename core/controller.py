@@ -14,7 +14,7 @@ from PySide6.QtCore import QObject, QTimer, Signal
 
 import backend
 from config import find_profile, get_profiles, profile_subtitle, save_config
-from ui.i18n import tr
+from ui.i18n import get_profile_display_name, tr
 
 log = logging.getLogger("SceneShift")
 
@@ -128,7 +128,8 @@ class Controller(QObject):
             return
 
         keyword = (prof.get("audio_keyword") or "").strip()
-        title = prof.get("title") or "Профиль"
+        lang = self.cfg.get("language", "ru")
+        title = get_profile_display_name(prof, lang)
         log.info("=== Профиль: %s (аудио: %r, режим: %s, kind: %s)", title, keyword, prof.get("display_mode"), prof.get("kind"))
 
         with self._lock:
@@ -233,7 +234,7 @@ class Controller(QObject):
 
     def _worker_stream(self, prof: dict, cancel: threading.Event, virt_now: dict | None, steam_action: str = "none") -> None:
         pid = prof.get("id", "")
-        title = prof.get("title") or "Стриминг (Beta)"
+        title = get_profile_display_name(prof, self.cfg.get("language", "ru"))
         keyword = (prof.get("audio_keyword") or "").strip()
 
         # 1. Опционально переключаем звук и запускаем Steam Big Picture
@@ -427,7 +428,7 @@ class Controller(QObject):
         EDID_STABILIZE_SEC = 0.8
 
         pid = prof.get("id", "")
-        title = prof.get("title") or "ТВ"
+        title = get_profile_display_name(prof, self.cfg.get("language", "ru"))
         keyword = (prof.get("audio_keyword") or "").strip()
         tv_mac = (self.cfg.get("tv_mac") or "").strip()
         adb_ip = (self.cfg.get("adb_ip") or "").strip()
@@ -602,7 +603,7 @@ class Controller(QObject):
             self._worker_tv(prof, cancel, steam_action, task_id)
             return
 
-        title = prof.get("title") or "Профиль"
+        title = get_profile_display_name(prof, self.cfg.get("language", "ru"))
         keyword = (prof.get("audio_keyword") or "").strip()
         timeout = float(self.cfg.get("wait_timeout", 45))
 

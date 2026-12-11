@@ -22,7 +22,7 @@ from config import (APP_TITLE, find_profile, format_hotkey, get_profiles,
                     is_autostart, profile_subtitle, save_config, set_autostart)
 from core.controller import Bridge, Controller, HotkeyManager
 from ui import next_tile_index
-from ui.i18n import tr
+from ui.i18n import get_profile_display_name, tr
 from ui.icons import draw_vector, get_icon, make_logo_pixmap, make_tray_icon
 from ui.themes import THEMES, get_theme
 
@@ -98,7 +98,7 @@ class ProfileTile(QFrame):
         self.style().polish(self)
         self._apply_console_glow(bool(self.property("active")), focused, theme)
 
-    def update_visual(self, prof: dict, active: bool, theme: dict, waiting_text: str = ""):
+    def update_visual(self, prof: dict, active: bool, theme: dict, waiting_text: str = "", lang: str = "ru"):
         self.prof = prof
         self.setProperty("active", active)
         self.style().unpolish(self)
@@ -127,14 +127,14 @@ class ProfileTile(QFrame):
         self.main_icon.setPixmap(draw_vector(main_ico, main_col, 36))
         a_icon = prof.get("audio_icon", "monitor" if kind == "stream" else ("tv" if kind == "tv" else "soundbar"))
         self.sub_icon.setPixmap(draw_vector(a_icon, sub_col, 24))
-        self.title_lbl.setText(prof.get("title", "Профиль"))
+        self.title_lbl.setText(get_profile_display_name(prof, lang))
         if kind == "stream":
             self.hk_chip.setVisible(False)
         else:
             self.hk_chip.setVisible(True)
             self.hk_chip.setText(format_hotkey(prof.get("hotkey", "")))
-        audio_kw = prof.get("audio_keyword") or "звук не задан"
-        self.sub_lbl.setText(waiting_text or f"{profile_subtitle(prof)}  ·  {audio_kw}")
+        audio_kw = prof.get("audio_keyword") or tr(lang, "sub_no_audio")
+        self.sub_lbl.setText(waiting_text or f"{profile_subtitle(prof, lang)}  ·  {audio_kw}")
         self._apply_console_glow(active, bool(self.property("focused")), theme)
 
 
@@ -271,7 +271,7 @@ def make_beta_badge(theme: dict) -> QLabel:
     return b
 
 
-def make_stream_info_box(theme: dict) -> QFrame:
+def make_stream_info_box(theme: dict, lang: str | None = "ru") -> tuple[QFrame, QLabel, QPushButton, QLabel]:
     """Информационная плашка с подсказкой для Beta-режима стриминга."""
     box = QFrame()
     box.setStyleSheet(
@@ -284,29 +284,21 @@ def make_stream_info_box(theme: dict) -> QFrame:
     head = QHBoxLayout()
     head.setSpacing(8)
     head.addWidget(make_beta_badge(theme))
-    t_lbl = QLabel("<b>Как работает режим стриминга (Beta):</b>")
+    t_lbl = QLabel(f"<b>{tr(lang, 'stream_info_title')}</b>")
     t_lbl.setStyleSheet("background: transparent; border: none;")
     head.addWidget(t_lbl, 1)
 
-    dl_btn = QPushButton("Скачать Virtual Display Driver (GitHub)", objectName="topBtn")
+    dl_btn = QPushButton(tr(lang, "stream_info_dl"), objectName="topBtn")
     dl_btn.setCursor(Qt.PointingHandCursor)
     dl_btn.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(VDD_RELEASES_URL)))
     head.addWidget(dl_btn)
     bl.addLayout(head)
 
-    body = QLabel(
-        "• Программа автоматически находит виртуальный дисплей (сразу или в режиме ожидания), "
-        "делает его основным и отключает физические мониторы.<br>"
-        "• <b>Важно:</b> установите драйвер виртуального экрана (если его ещё нет) и "
-        "<b>включите виртуальный дисплей</b> при запуске стрима (например, в Apollo или диспетчере устройств).<br>"
-        "• При выборе обычного повтора экрана физический монитор не погаснет (выключается только кнопкой).<br>"
-        "• <b>Возврат на рабочий стол:</b> монитор ПК автоматически вернётся, как только вы "
-        "отключите виртуальный дисплей на портативке (или при выборе любой обычной плитки ПК в окне программы)."
-    )
+    body = QLabel(tr(lang, "stream_info_body"))
     body.setWordWrap(True)
     body.setStyleSheet(f"background: transparent; border: none; color: {theme['text']}; font-size: 8.8pt;")
     bl.addWidget(body)
-    return box
+    return box, t_lbl, dl_btn, body
 
 
 def make_tv_guide_box(theme: dict, lang: str | None) -> tuple[QFrame, QLabel, QLabel]:
@@ -460,7 +452,7 @@ def ask_add_profile(parent: QWidget | None, theme: dict) -> dict | None:
     g.addWidget(hk_edit, 3, 1)
     lay.addLayout(g)
 
-    stream_info_box = make_stream_info_box(theme)
+    stream_info_box, _, _, _ = make_stream_info_box(theme)
     stream_info_box.setVisible(False)
     lay.addWidget(stream_info_box)
 
@@ -532,6 +524,7 @@ class MainWindow(QMainWindow):
         self._drag_pos: QPoint | None = None
         self._theme = get_theme(cfg.get("theme"))
         self._topology_cache: dict[str, dict | None] = {}
+        self._last_displays: list[dict] = []
 
         self.setWindowTitle(APP_TITLE)
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.Window)
@@ -918,7 +911,8 @@ class MainWindow(QMainWindow):
 
             chead = QHBoxLayout()
             chead.setSpacing(8)
-            chead.addWidget(QLabel(prof.get("title", "Профиль"), objectName="h2"), 1)
+            head_lbl = QLabel(get_profile_display_name(prof, self.cfg.get("language")), objectName="h2")
+            chead.addWidget(head_lbl, 1)
             beta_badge = make_beta_badge(self._theme)
             beta_badge.setVisible(prof.get("kind") == "stream")
             chead.addWidget(beta_badge)
@@ -937,58 +931,67 @@ class MainWindow(QMainWindow):
             g.setColumnStretch(1, 1)
             g.setColumnStretch(3, 1)
 
+            lang = self.cfg.get("language", "ru")
             title_edit = QLineEdit()
-            title_edit.setPlaceholderText("Название плитки")
+            title_edit.setPlaceholderText(tr(lang, "ph_tile_title"))
 
             audio_cb = NoWheelComboBox()
             audio_cb.setEditable(True)
             audio_cb.setInsertPolicy(QComboBox.NoInsert)
-            audio_cb.lineEdit().setPlaceholderText(AUDIO_AUTO_LABEL)
+            audio_cb.lineEdit().setPlaceholderText(tr(lang, "ph_audio_kw"))
 
             disp_mode_cb = NoWheelComboBox()
-            disp_mode_cb.addItem("Простой: 1-й экран (internal)", "simple:internal")
-            disp_mode_cb.addItem("Простой: 2-й экран (external)", "simple:external")
-            disp_mode_cb.addItem("Мультимонитор: сохранённая раскладка", "topology")
-            disp_mode_cb.addItem("Только звук (не менять экраны)", "none")
+            disp_mode_cb.addItem(tr(lang, "dm_simple_int"), "simple:internal")
+            disp_mode_cb.addItem(tr(lang, "dm_simple_ext"), "simple:external")
+            disp_mode_cb.addItem(tr(lang, "dm_topology"), "topology")
+            disp_mode_cb.addItem(tr(lang, "dm_none"), "none")
 
-            capture_btn = QPushButton("Запомнить раскладку")
+            capture_btn = QPushButton(tr(lang, "btn_save_layout"))
             capture_btn.setCursor(Qt.PointingHandCursor)
             capture_btn.clicked.connect(lambda _=False, x=pid: self._capture_topology_for(x))
 
             topo_lbl = QLabel("", objectName="muted")
 
             steam_cb = NoWheelComboBox()
-            steam_cb.addItem("Не трогать", "none")
-            steam_cb.addItem("Запустить Big Picture", "open")
-            steam_cb.addItem("Закрыть Big Picture", "close")
+            steam_cb.addItem(tr(lang, "steam_none"), "none")
+            steam_cb.addItem(tr(lang, "steam_open"), "open")
+            steam_cb.addItem(tr(lang, "steam_close"), "close")
 
             kind_cb = NoWheelComboBox()
-            kind_cb.addItem("ПК / Монитор", "pc")
-            kind_cb.addItem("ТВ", "tv")
-            kind_cb.addItem("Стриминг (портативка) [BETA]", "stream")
+            kind_cb.addItem(tr(lang, "kind_pc"), "pc")
+            kind_cb.addItem(tr(lang, "kind_tv"), "tv")
+            kind_cb.addItem(tr(lang, "kind_stream"), "stream")
 
-            g.addWidget(QLabel("Название:"), 0, 0)
+            lbl_name = QLabel(tr(lang, "lbl_prof_name"))
+            lbl_audio = QLabel(tr(lang, "lbl_prof_audio"))
+            lbl_disp = QLabel(tr(lang, "lbl_prof_displays"))
+            lbl_steam = QLabel(tr(lang, "lbl_prof_steam"))
+            lbl_type = QLabel(tr(lang, "lbl_prof_type"))
+
+            g.addWidget(lbl_name, 0, 0)
             g.addWidget(title_edit, 0, 1)
-            g.addWidget(QLabel("Звук:"), 0, 2)
+            g.addWidget(lbl_audio, 0, 2)
             g.addWidget(audio_cb, 0, 3)
 
-            g.addWidget(QLabel("Экраны:"), 1, 0)
+            g.addWidget(lbl_disp, 1, 0)
             disp_row = QHBoxLayout()
             disp_row.setSpacing(8)
             disp_row.addWidget(disp_mode_cb, 1)
             disp_row.addWidget(capture_btn)
             g.addLayout(disp_row, 1, 1, 1, 3)
 
-            g.addWidget(QLabel("Steam:"), 2, 0)
+            g.addWidget(lbl_steam, 2, 0)
             g.addWidget(steam_cb, 2, 1)
-            g.addWidget(QLabel("Тип:"), 2, 2)
+            g.addWidget(lbl_type, 2, 2)
             g.addWidget(kind_cb, 2, 3)
 
             g.addWidget(topo_lbl, 3, 1, 1, 3)
 
             cl.addLayout(g)
 
-            stream_info_box = make_stream_info_box(self._theme)
+            stream_info_box, stream_info_t, stream_info_dl, stream_info_b = make_stream_info_box(
+                self._theme, self.cfg.get("language")
+            )
             stream_info_box.setVisible(prof.get("kind") == "stream")
             cl.addWidget(stream_info_box)
 
@@ -1018,6 +1021,7 @@ class MainWindow(QMainWindow):
             self.editors_box.addWidget(c)
 
             self.profile_editors[pid] = {
+                "head_lbl": head_lbl,
                 "title": title_edit,
                 "audio": audio_cb,
                 "disp_mode": disp_mode_cb,
@@ -1025,8 +1029,16 @@ class MainWindow(QMainWindow):
                 "topo_lbl": topo_lbl,
                 "steam": steam_cb,
                 "kind": kind_cb,
+                "lbl_name": lbl_name,
+                "lbl_audio": lbl_audio,
+                "lbl_disp": lbl_disp,
+                "lbl_steam": lbl_steam,
+                "lbl_type": lbl_type,
                 "beta_badge": beta_badge,
                 "stream_info": stream_info_box,
+                "stream_info_t": stream_info_t,
+                "stream_info_dl": stream_info_dl,
+                "stream_info_b": stream_info_b,
                 "tv_guide": tv_guide_box,
                 "tv_guide_t": tv_guide_t,
                 "tv_guide_b": tv_guide_b,
@@ -1046,12 +1058,16 @@ class MainWindow(QMainWindow):
             tr(self.cfg.get("language"), "card_hk"),
             tr(self.cfg.get("language"), "card_hk_hint"),
         )
+        hk_labels = c.findChildren(QLabel)
+        self.hk_card_title = hk_labels[0] if len(hk_labels) > 0 else None
+        self.hk_card_hint = hk_labels[1] if len(hk_labels) > 1 else None
         self.hk_grid = QGridLayout()
         self.hk_grid.setHorizontalSpacing(12)
         self.hk_grid.setVerticalSpacing(12)
         self.hk_grid.setColumnStretch(1, 1)
         self.hk_edits: dict[str, QLineEdit] = {}
         self.hk_buttons: dict[str, QPushButton] = {}
+        self.hk_labels: dict[str, QLabel] = {}
         self._rebuild_hotkey_rows()
         cl.addLayout(self.hk_grid)
 
@@ -1066,17 +1082,21 @@ class MainWindow(QMainWindow):
                 item.widget().deleteLater()
         self.hk_edits.clear()
         self.hk_buttons.clear()
+        self.hk_labels.clear()
+        lang = self.cfg.get("language", "ru")
         row_idx = 0
         for prof in get_profiles(self.cfg):
             if prof.get("kind") == "stream":
                 continue
             pid = prof["id"]
-            self.hk_grid.addWidget(QLabel(prof.get("title", pid)), row_idx, 0)
+            p_lbl = QLabel(get_profile_display_name(prof, lang))
+            self.hk_grid.addWidget(p_lbl, row_idx, 0)
+            self.hk_labels[pid] = p_lbl
             e = QLineEdit()
             e.setMinimumWidth(175)
-            e.setPlaceholderText("например: ctrl+page down")
+            e.setPlaceholderText(tr(self.cfg.get("language"), "ph_hk"))
             self.hk_grid.addWidget(e, row_idx, 1)
-            b = QPushButton("  Записать", objectName="record")
+            b = QPushButton(tr(self.cfg.get("language"), "btn_record"), objectName="record")
             b.setFixedWidth(124)
             b.setCursor(Qt.PointingHandCursor)
             b.clicked.connect(lambda _=False, s=pid: self.start_record(s))
@@ -1094,16 +1114,19 @@ class MainWindow(QMainWindow):
         self.settings_title_lbl = QLabel(tr(self.cfg.get("language"), "page_settings_title"), objectName="pageTitle")
         lay.addWidget(self.settings_title_lbl)
 
-        c1, cl1 = make_card(tr(self.cfg.get("language"), "card_sys"))
-        self.autostart_cb = QCheckBox(tr(self.cfg.get("language"), "lbl_autostart"))
-        self.swap_cb = QCheckBox(tr(self.cfg.get("language"), "lbl_swap"))
+        lang = self.cfg.get("language", "ru")
+        c1, cl1 = make_card(tr(lang, "card_sys"))
+        c1_labels = c1.findChildren(QLabel)
+        self.sys_card_title = c1_labels[0] if c1_labels else None
+        self.autostart_cb = QCheckBox(tr(lang, "lbl_autostart"))
+        self.swap_cb = QCheckBox(tr(lang, "lbl_swap"))
         self.swap_cb.toggled.connect(lambda v: self.cfg.__setitem__("swap_displays", v))
-        self.widget_lock_cb = QCheckBox(tr(self.cfg.get("language"), "lbl_widget_lock"))
-        self.widget_hide_cb = QCheckBox(tr(self.cfg.get("language"), "lbl_widget_hide"))
-        self.stream_warn_cb = QCheckBox(tr(self.cfg.get("language"), "lbl_stream_warn"))
+        self.widget_lock_cb = QCheckBox(tr(lang, "lbl_widget_lock"))
+        self.widget_hide_cb = QCheckBox(tr(lang, "lbl_widget_hide"))
+        self.stream_warn_cb = QCheckBox(tr(lang, "lbl_stream_warn"))
 
         lang_row = QHBoxLayout()
-        self.lang_lbl = QLabel(tr(self.cfg.get("language"), "lbl_lang"))
+        self.lang_lbl = QLabel(tr(lang, "lbl_lang"))
         lang_row.addWidget(self.lang_lbl)
         self.lang_cb = NoWheelComboBox()
         self.lang_cb.addItem("Русский", "ru")
@@ -1112,16 +1135,16 @@ class MainWindow(QMainWindow):
         lang_row.addWidget(self.lang_cb, 1)
 
         wc_row = QHBoxLayout()
-        self.win_ctrl_lbl = QLabel(tr(self.cfg.get("language"), "lbl_win_ctrl"))
+        self.win_ctrl_lbl = QLabel(tr(lang, "lbl_win_ctrl"))
         wc_row.addWidget(self.win_ctrl_lbl)
         self.win_controls_cb = NoWheelComboBox()
-        self.win_controls_cb.addItem("Справа (классические)", "windows")
-        self.win_controls_cb.addItem("Слева (светофоры)", "macos")
+        self.win_controls_cb.addItem(tr(lang, "wc_right"), "windows")
+        self.win_controls_cb.addItem(tr(lang, "wc_left"), "macos")
         self.win_controls_cb.currentIndexChanged.connect(self._on_win_controls_changed)
         wc_row.addWidget(self.win_controls_cb, 1)
 
         th_row = QHBoxLayout()
-        self.theme_lbl = QLabel("Тема оформления:")
+        self.theme_lbl = QLabel(tr(lang, "lbl_theme"))
         th_row.addWidget(self.theme_lbl)
         self.theme_cb = NoWheelComboBox()
         for tid, data in THEMES.items():
@@ -1130,12 +1153,12 @@ class MainWindow(QMainWindow):
         th_row.addWidget(self.theme_cb, 1)
 
         w_row = QHBoxLayout()
-        self.widget_mode_lbl = QLabel(tr(self.cfg.get("language"), "lbl_widget_mode"))
+        self.widget_mode_lbl = QLabel(tr(lang, "lbl_widget_mode"))
         w_row.addWidget(self.widget_mode_lbl)
         self.widget_mode_cb = NoWheelComboBox()
-        self.widget_mode_cb.addItem("Всплывающий (по кнопке «Виджет» / из трея)", "popup")
-        self.widget_mode_cb.addItem("Стационарный на рабочем столе (под окнами)", "desktop")
-        self.widget_mode_cb.addItem("Отключён", "off")
+        self.widget_mode_cb.addItem(tr(lang, "wm_popup"), "popup")
+        self.widget_mode_cb.addItem(tr(lang, "wm_desktop"), "desktop")
+        self.widget_mode_cb.addItem(tr(lang, "wm_off"), "off")
         w_row.addWidget(self.widget_mode_cb, 1)
 
         cl1.addWidget(self.autostart_cb)
@@ -1148,55 +1171,58 @@ class MainWindow(QMainWindow):
         cl1.addWidget(self.widget_lock_cb)
         cl1.addWidget(self.widget_hide_cb)
 
-        self.wizard_btn = QPushButton("  Мастер настройки")
+        self.wizard_btn = QPushButton(tr(lang, "btn_wizard"))
         self.wizard_btn.setCursor(Qt.PointingHandCursor)
         self.wizard_btn.clicked.connect(self.wizard_requested.emit)
         cl1.addWidget(self.wizard_btn, alignment=Qt.AlignLeft)
         lay.addWidget(c1)
 
         # Карточка ТВ (ADB + WoL + HDMI)
-        c2, cl2 = make_card(
-            "Настройка ТВ (ADB и Wake-on-LAN)",
-            "Автопоиск ТВ в локальной сети, пробуждение по Wake-on-LAN / ADB и выбор входа HDMI.",
-        )
+        c2, cl2 = make_card(tr(lang, "card_tv"), tr(lang, "card_tv_hint"))
+        c2_labels = c2.findChildren(QLabel)
+        self.tv_card_title = c2_labels[0] if len(c2_labels) > 0 else None
+        self.tv_card_hint = c2_labels[1] if len(c2_labels) > 1 else None
         g2 = QGridLayout()
         g2.setHorizontalSpacing(10)
         g2.setVerticalSpacing(10)
         g2.setColumnStretch(1, 1)
 
-        g2.addWidget(QLabel("IP-адрес ТВ:"), 0, 0)
+        self.tv_ip_lbl = QLabel(tr(lang, "lbl_tv_ip"))
+        g2.addWidget(self.tv_ip_lbl, 0, 0)
         self.adb_ip_cb = NoWheelComboBox()
         self.adb_ip_cb.setEditable(True)
         self.adb_ip_cb.setInsertPolicy(QComboBox.NoInsert)
         self.adb_ip_cb.setMinimumWidth(160)
-        self.adb_ip_cb.lineEdit().setPlaceholderText("например 10.0.0.10")
+        self.adb_ip_cb.lineEdit().setPlaceholderText(tr(lang, "ph_tv_ip"))
         g2.addWidget(self.adb_ip_cb, 0, 1)
 
-        self.scan_tv_btn = QPushButton("  Найти ТВ в сети")
+        self.scan_tv_btn = QPushButton(tr(lang, "btn_scan_tv"))
         self.scan_tv_btn.setFixedWidth(166)
         self.scan_tv_btn.setCursor(Qt.PointingHandCursor)
         self.scan_tv_btn.clicked.connect(self.scan_tv_network)
         g2.addWidget(self.scan_tv_btn, 0, 2)
 
-        g2.addWidget(QLabel("MAC-адрес (WoL):"), 1, 0)
+        self.tv_mac_lbl = QLabel(tr(lang, "lbl_tv_mac"))
+        g2.addWidget(self.tv_mac_lbl, 1, 0)
         self.tv_mac_edit = QLineEdit()
-        self.tv_mac_edit.setPlaceholderText("опционально, напр. AA:BB:CC:DD:EE:FF")
+        self.tv_mac_edit.setPlaceholderText(tr(lang, "ph_tv_mac"))
         g2.addWidget(self.tv_mac_edit, 1, 1)
 
-        self.adb_test_btn = QPushButton("  Тест ADB")
+        self.adb_test_btn = QPushButton(tr(lang, "btn_test_adb"))
         self.adb_test_btn.setFixedWidth(166)
         self.adb_test_btn.setCursor(Qt.PointingHandCursor)
         self.adb_test_btn.clicked.connect(self.test_adb)
         g2.addWidget(self.adb_test_btn, 1, 2)
 
-        g2.addWidget(QLabel("Вход HDMI:"), 2, 0)
+        self.tv_hdmi_lbl = QLabel(tr(lang, "lbl_tv_hdmi"))
+        g2.addWidget(self.tv_hdmi_lbl, 2, 0)
         self.hdmi_cb = NoWheelComboBox()
         self.hdmi_cb.setEditable(True)
         self.hdmi_cb.setInsertPolicy(QComboBox.NoInsert)
         self.hdmi_cb.setMinimumWidth(160)
         g2.addWidget(self.hdmi_cb, 2, 1)
 
-        self.scan_hdmi_btn = QPushButton("  Найти HDMI-порты")
+        self.scan_hdmi_btn = QPushButton(tr(lang, "btn_scan_hdmi"))
         self.scan_hdmi_btn.setFixedWidth(166)
         self.scan_hdmi_btn.setCursor(Qt.PointingHandCursor)
         self.scan_hdmi_btn.clicked.connect(self.scan_hdmi_ports)
@@ -1204,26 +1230,21 @@ class MainWindow(QMainWindow):
 
         cl2.addLayout(g2)
 
-        self.adb_hdmi1_cb = QCheckBox("Переключать ТВ на выбранный HDMI по ADB при запуске профиля ТВ")
+        self.adb_hdmi1_cb = QCheckBox(tr(lang, "lbl_adb_hdmi1"))
         cl2.addWidget(self.adb_hdmi1_cb)
 
         self.tv_card_guide, self.tv_card_guide_t, self.tv_card_guide_b = make_tv_guide_box(
-            self._theme, self.cfg.get("language")
+            self._theme, lang
         )
         cl2.addWidget(self.tv_card_guide)
 
         # Сворачиваемая мини-инструкция по ADB
-        self.adb_help_btn = QPushButton("Как включить ADB на Android TV ▸", objectName="topBtn")
+        self.adb_help_btn = QPushButton(tr(lang, "btn_adb_help_closed"), objectName="topBtn")
         self.adb_help_btn.setCursor(Qt.PointingHandCursor)
         self.adb_help_btn.clicked.connect(self._toggle_adb_help)
         cl2.addWidget(self.adb_help_btn, alignment=Qt.AlignLeft)
 
-        self.adb_help_lbl = QLabel(
-            "1. Узнайте IP телевизора в меню «Настройки → Сеть и интернет».\n"
-            "2. Откройте «Настройки устройства → Об устройстве» и нажмите 7 раз на «Сборка».\n"
-            "3. Перейдите в «Для разработчиков» и включите «Отладка по USB / по сети».",
-            objectName="muted",
-        )
+        self.adb_help_lbl = QLabel(tr(lang, "lbl_adb_help"), objectName="muted")
         self.adb_help_lbl.setWordWrap(True)
         self.adb_help_lbl.setVisible(False)
         cl2.addWidget(self.adb_help_lbl)
@@ -1285,9 +1306,10 @@ class MainWindow(QMainWindow):
             self._focus_tiles_grid(prefer_active=False)
 
     def _toggle_adb_help(self):
+        lang = self.cfg.get("language", "ru")
         vis = not self.adb_help_lbl.isVisible()
         self.adb_help_lbl.setVisible(vis)
-        self.adb_help_btn.setText("Как включить ADB на Android TV ▾" if vis else "Как включить ADB на Android TV ▸")
+        self.adb_help_btn.setText(tr(lang, "btn_adb_help_open" if vis else "btn_adb_help_closed"))
 
     def _open_theme_menu(self):
         menu = QMenu(self)
@@ -1341,12 +1363,13 @@ class MainWindow(QMainWindow):
 
     def _refresh_tiles(self):
         last = self.cfg.get("last_profile", "")
-        wait_lbl = tr(self.cfg.get("language"), "tv_wait_banner")
+        lang = self.cfg.get("language", "ru")
+        wait_lbl = tr(lang, "tv_wait_banner")
         for prof in get_profiles(self.cfg):
             pid = prof["id"]
             if pid in self.tiles:
                 wt = wait_lbl if (self._tv_wait_pid and pid == self._tv_wait_pid) else ""
-                self.tiles[pid].update_visual(prof, active=(pid == last), theme=self._theme, waiting_text=wt)
+                self.tiles[pid].update_visual(prof, active=(pid == last), theme=self._theme, waiting_text=wt, lang=lang)
 
     def _on_virtual_wait_changed(self, active: bool, text: str):
         if text:
@@ -1367,16 +1390,18 @@ class MainWindow(QMainWindow):
 
     def _update_badge(self, pid: str):
         prof = find_profile(self.cfg, pid)
+        lang = self.cfg.get("language", "ru")
         if prof:
             col = self._theme["accent_alt"] if prof.get("kind") in ("tv", "stream") else self._theme["accent"]
-            self.badge_lbl.setText(prof.get("title", "Профиль"))
+            self.badge_lbl.setText(get_profile_display_name(prof, lang))
         else:
             col = self._theme["text_muted"]
-            self.badge_lbl.setText(tr(self.cfg.get("language"), "badge_none"))
+            self.badge_lbl.setText(tr(lang, "badge_none"))
         self.badge_dot.setStyleSheet(f"background: {col}; border-radius: 4px;")
 
     # ── Данные и раскладки ────────────────────────────────────────────────
     def _capture_topology_for(self, pid: str):
+        lang = self.cfg.get("language", "ru")
         try:
             topo = backend.capture_current_topology()
         except Exception as e:  # noqa: BLE001
@@ -1385,11 +1410,11 @@ class MainWindow(QMainWindow):
         self._topology_cache[pid] = topo
         ed = self.profile_editors.get(pid)
         if ed:
-            ed["topo_lbl"].setText(f"Раскладка: {topo['label']}")
+            ed["topo_lbl"].setText(f"{tr(lang, 'lbl_layout_prefix')}{topo['label']}")
             idx = ed["disp_mode"].findData("topology")
             if idx >= 0:
                 ed["disp_mode"].setCurrentIndex(idx)
-        self.status.setText(f"Раскладка «{topo['label']}» запомнена — нажмите «Сохранить конфигурацию»")
+        self.status.setText(tr(lang, "status_layout_saved").format(label=topo["label"]))
 
     def reload_all_from_config(self):
         self._rebuild_tiles()
@@ -1400,17 +1425,23 @@ class MainWindow(QMainWindow):
         self.apply_theme(self.cfg.get("theme", "midnight"))
 
     def load_into_ui(self):
+        lang_cur = self.cfg.get("language", "ru")
         for prof in get_profiles(self.cfg):
             pid = prof["id"]
             ed = self.profile_editors.get(pid)
             if not ed:
                 continue
-            ed["title"].setText(prof.get("title", ""))
+            disp_name = get_profile_display_name(prof, lang_cur)
+            ed["head_lbl"].setText(disp_name)
+            ed["title"].setText(disp_name)
             ak = prof.get("audio_keyword", "")
-            ed["audio"].setEditText(AUDIO_AUTO_LABEL if (not ak and prof.get("kind") == "stream") else ak)
+            ed["audio"].setEditText(tr(lang_cur, "audio_auto") if (not ak and prof.get("kind") == "stream") else ak)
             self._topology_cache[pid] = prof.get("topology_data")
             topo = prof.get("topology_data")
-            ed["topo_lbl"].setText(f"Раскладка: {topo['label']}" if isinstance(topo, dict) else "Раскладка не записана")
+            lang = self.cfg.get("language", "ru")
+            ed["topo_lbl"].setText(
+                f"{tr(lang, 'lbl_layout_prefix')}{topo['label']}" if isinstance(topo, dict) else tr(lang, "lbl_no_layout")
+            )
 
             dm = prof.get("display_mode", "simple")
             if dm == "none":
@@ -1473,8 +1504,9 @@ class MainWindow(QMainWindow):
                 if digits:
                     port_num = int(digits)
                 self.hdmi_cb.addItem(f"{label} (ADB URI)", (uri, port_num))
+        lang = self.cfg.get("language", "ru")
         for n in range(1, 5):
-            self.hdmi_cb.addItem(f"HDMI {n} (универсальный keycode)", ("", n))
+            self.hdmi_cb.addItem(tr(lang, "hdmi_universal").format(n=n), ("", n))
 
         # Выбираем активный
         selected = -1
@@ -1538,10 +1570,84 @@ class MainWindow(QMainWindow):
         if hasattr(self, "tv_card_guide_t"):
             self.tv_card_guide_t.setText(f"<b>{tr(lang, 'tv_guide_title')}</b>")
             self.tv_card_guide_b.setText(tr(lang, "tv_guide_body"))
-        for ed in self.profile_editors.values():
+        if getattr(self, "hk_card_title", None):
+            self.hk_card_title.setText(tr(lang, "card_hk"))
+        if getattr(self, "hk_card_hint", None):
+            self.hk_card_hint.setText(tr(lang, "card_hk_hint"))
+        for e in self.hk_edits.values():
+            e.setPlaceholderText(tr(lang, "ph_hk"))
+
+        if getattr(self, "sys_card_title", None):
+            self.sys_card_title.setText(tr(lang, "card_sys"))
+        self.theme_lbl.setText(tr(lang, "lbl_theme"))
+        self.win_controls_cb.setItemText(0, tr(lang, "wc_right"))
+        self.win_controls_cb.setItemText(1, tr(lang, "wc_left"))
+        self.widget_mode_cb.setItemText(0, tr(lang, "wm_popup"))
+        self.widget_mode_cb.setItemText(1, tr(lang, "wm_desktop"))
+        self.widget_mode_cb.setItemText(2, tr(lang, "wm_off"))
+
+        if getattr(self, "tv_card_title", None):
+            self.tv_card_title.setText(tr(lang, "card_tv"))
+        if getattr(self, "tv_card_hint", None):
+            self.tv_card_hint.setText(tr(lang, "card_tv_hint"))
+        self.tv_ip_lbl.setText(tr(lang, "lbl_tv_ip"))
+        self.adb_ip_cb.lineEdit().setPlaceholderText(tr(lang, "ph_tv_ip"))
+        self.tv_mac_lbl.setText(tr(lang, "lbl_tv_mac"))
+        self.tv_mac_edit.setPlaceholderText(tr(lang, "ph_tv_mac"))
+        self.tv_hdmi_lbl.setText(tr(lang, "lbl_tv_hdmi"))
+        self.adb_hdmi1_cb.setText(tr(lang, "lbl_adb_hdmi1"))
+        self.adb_help_btn.setText(tr(lang, "btn_adb_help_open" if self.adb_help_lbl.isVisible() else "btn_adb_help_closed"))
+        self.adb_help_lbl.setText(tr(lang, "lbl_adb_help"))
+        self._populate_hdmi_combo()
+
+        auto_lbl = tr(lang, "audio_auto")
+        for pid, ed in self.profile_editors.items():
+            prof = find_profile(self.cfg, pid)
+            if prof:
+                disp_name = get_profile_display_name(prof, lang)
+                ed["head_lbl"].setText(disp_name)
+                cur_t = ed["title"].text().strip()
+                if cur_t in (
+                    get_profile_display_name(prof, "ru"),
+                    get_profile_display_name(prof, "en"),
+                    prof.get("title", ""),
+                ):
+                    ed["title"].setText(disp_name)
+            if pid in self.hk_labels and prof:
+                self.hk_labels[pid].setText(get_profile_display_name(prof, lang))
+            ed["lbl_name"].setText(tr(lang, "lbl_prof_name"))
+            ed["lbl_audio"].setText(tr(lang, "lbl_prof_audio"))
+            ed["lbl_disp"].setText(tr(lang, "lbl_prof_displays"))
+            ed["lbl_steam"].setText(tr(lang, "lbl_prof_steam"))
+            ed["lbl_type"].setText(tr(lang, "lbl_prof_type"))
+            ed["capture_btn"].setText(tr(lang, "btn_save_layout"))
+            ed["title"].setPlaceholderText(tr(lang, "ph_tile_title"))
+            ed["audio"].lineEdit().setPlaceholderText(tr(lang, "ph_audio_kw"))
+            cur_a = ed["audio"].currentText().strip()
+            if ed["audio"].count() > 0:
+                ed["audio"].setItemText(0, auto_lbl)
+            if cur_a in (AUDIO_AUTO_LABEL, tr("en", "audio_auto")):
+                ed["audio"].setEditText(auto_lbl)
+            topo = self._topology_cache.get(pid)
+            ed["topo_lbl"].setText(
+                f"{tr(lang, 'lbl_layout_prefix')}{topo['label']}" if isinstance(topo, dict) else tr(lang, "lbl_no_layout")
+            )
+            for i, k in enumerate(("dm_simple_int", "dm_simple_ext", "dm_topology", "dm_none")):
+                ed["disp_mode"].setItemText(i, tr(lang, k))
+            for i, k in enumerate(("steam_none", "steam_open", "steam_close")):
+                ed["steam"].setItemText(i, tr(lang, k))
+            for i, k in enumerate(("kind_pc", "kind_tv", "kind_stream")):
+                ed["kind"].setItemText(i, tr(lang, k))
+            if "stream_info_t" in ed:
+                ed["stream_info_t"].setText(f"<b>{tr(lang, 'stream_info_title')}</b>")
+                ed["stream_info_dl"].setText(tr(lang, "stream_info_dl"))
+                ed["stream_info_b"].setText(tr(lang, "stream_info_body"))
             if "tv_guide_t" in ed:
                 ed["tv_guide_t"].setText(f"<b>{tr(lang, 'tv_guide_title')}</b>")
                 ed["tv_guide_b"].setText(tr(lang, "tv_guide_body"))
+        self._update_displays_label()
+        self._refresh_adb_status()
+        self._refresh_tiles()
         self._update_badge(self.cfg.get("last_profile", ""))
 
     def _on_win_controls_changed(self):
@@ -1568,29 +1674,36 @@ class MainWindow(QMainWindow):
             self.status.setText(f"Ошибка чтения аудиоустройств: {e}")
             return
 
+        auto_lbl = tr(self.cfg.get("language", "ru"), "audio_auto")
         for ed in self.profile_editors.values():
             cb = ed["audio"]
             cur = cb.currentText()
             cb.blockSignals(True)
             cb.clear()
-            cb.addItem(AUDIO_AUTO_LABEL)
+            cb.addItem(auto_lbl)
             cb.addItems(names)
             cb.setEditText(cur)
             cb.blockSignals(False)
 
         displays = backend.list_connected_displays()
-        if displays:
-            parts = []
-            for d in displays:
-                st = "активен" if d["active"] else "выкл"
-                pr = ", основной" if d["primary"] else ""
-                parts.append(f"{d['index']}. {d['name']} ({d['resolution']}, {st}{pr})")
-            self.displays_lbl.setText("Подключенные экраны: " + "  |  ".join(parts))
-        else:
-            self.displays_lbl.setText("Подключенные экраны: не обнаружены")
+        self._last_displays = displays
+        self._update_displays_label()
 
         if not silent:
             self.status.setText(f"Найдено экранов: {len(displays)}, аудиоустройств: {len(names)}")
+
+    def _update_displays_label(self):
+        lang = self.cfg.get("language", "ru")
+        displays = self._last_displays
+        if displays:
+            parts = []
+            for d in displays:
+                st = tr(lang, "lbl_disp_active") if d["active"] else tr(lang, "lbl_disp_off")
+                pr = f", {tr(lang, 'lbl_disp_primary')}" if d["primary"] else ""
+                parts.append(f"{d['index']}. {d['name']} ({d['resolution']}, {st}{pr})")
+            self.displays_lbl.setText(tr(lang, "lbl_displays_prefix") + "  |  ".join(parts))
+        else:
+            self.displays_lbl.setText(tr(lang, "lbl_displays_none"))
 
     def save(self):
         for prof in get_profiles(self.cfg):
@@ -1602,7 +1715,7 @@ class MainWindow(QMainWindow):
                     prof["title"] = new_title
                     prof["short_title"] = new_title
                 raw_audio = ed["audio"].currentText().strip()
-                prof["audio_keyword"] = "" if raw_audio == AUDIO_AUTO_LABEL else raw_audio
+                prof["audio_keyword"] = "" if raw_audio in (AUDIO_AUTO_LABEL, tr("en", "audio_auto")) else raw_audio
                 raw_dm = ed["disp_mode"].currentData() or "simple:internal"
                 if raw_dm.startswith("simple:"):
                     prof["display_mode"] = "simple"
@@ -1646,25 +1759,27 @@ class MainWindow(QMainWindow):
         self.settings_saved.emit()
 
         errors = self.hk.register(get_profiles(self.cfg))
+        lang = self.cfg.get("language", "ru")
         if errors:
             self.status.setText("Сохранено, но ошибки хоткеев: " + "; ".join(errors))
         else:
-            self.status.setText(f"Сохранено в config.json · {time.strftime('%H:%M:%S')}")
-        self.bridge.osd.emit("Конфигурация сохранена", "Профили, настройки и хоткеи обновлены", "ok")
+            self.status.setText(tr(lang, "status_saved_at").format(time=time.strftime("%H:%M:%S")))
+        self.bridge.osd.emit(tr(lang, "saved_ok"), "", "ok")
 
     # ── Загрузка и статус ADB ─────────────────────────────────────────────
     def _refresh_adb_status(self):
+        lang = self.cfg.get("language", "ru")
         adb_found = backend.adb_path()
         if adb_found:
             self.adb_status_lbl.setText(f"adb.exe: {adb_found}")
             self.dl_adb_btn.setVisible(False)
         else:
-            self.adb_status_lbl.setText("adb.exe не найден — скачайте автоматически или положите рядом")
+            self.adb_status_lbl.setText(tr(lang, "adb_not_found"))
             self.dl_adb_btn.setVisible(True)
         svv_ok = bool(backend.soundvolumeview_path())
         self.sb_info.setText(
-            f"Аудио: {'SoundVolumeView' if svv_ok else 'pycaw'}\n"
-            f"ADB: {'найден' if adb_found else 'не найден'}"
+            f"{tr(lang, 'sb_audio')}: {'SoundVolumeView' if svv_ok else 'pycaw'}\n"
+            f"{tr(lang, 'sb_adb')}: {tr(lang, 'sb_found') if adb_found else tr(lang, 'sb_not_found')}"
         )
 
     def _ensure_adb_or_download(self, next_action: str) -> bool:

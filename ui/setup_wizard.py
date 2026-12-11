@@ -303,7 +303,7 @@ class SetupWizard(QDialog):
         self.wiz_adb_ip.setEditable(True)
         self.wiz_adb_ip.setInsertPolicy(QComboBox.NoInsert)
         self.wiz_adb_ip.setEditText(self.cfg.get("adb_ip", ""))
-        self.wiz_adb_ip.lineEdit().setPlaceholderText("например 10.0.0.10")
+        self.wiz_adb_ip.lineEdit().setPlaceholderText("например 192.168.1.50")
         g.addWidget(self.wiz_adb_ip, 0, 1)
 
         self.wiz_scan_tv_btn = QPushButton("  Найти ТВ в сети")
@@ -379,7 +379,7 @@ class SetupWizard(QDialog):
         for i, d in enumerate(displays):
             st = "active" if (is_en and d["active"]) else ("off" if is_en else ("активен" if d["active"] else "выкл"))
             info = QLabel(f"{d['name']} ({d['resolution']}, {st})")
-            default_alias = ("Main Monitor" if is_en else "Основной монитор") if d["primary"] or i == 0 else (
+            default_alias = ("Primary Monitor" if is_en else "Основной монитор") if d["primary"] or i == 0 else (
                 ("TV" if is_en else "ТВ") if "tv" in d["name"].lower() else (f"Monitor {i + 1}" if is_en else f"Монитор {i + 1}")
             )
             edit = QLineEdit(default_alias)
@@ -526,7 +526,7 @@ class SetupWizard(QDialog):
 
     def _build_draft_profiles(self) -> list[dict]:
         is_en = (self.cfg.get("language") == "en")
-        mon_name = "Main Monitor" if is_en else "Монитор"
+        mon_name = "Primary Monitor" if is_en else "Монитор"
         tv_name = "TV" if is_en else "ТВ"
         if self._display_name_edits:
             mon_name = self._display_name_edits[0][1].text().strip() or mon_name
@@ -670,8 +670,8 @@ class SetupWizard(QDialog):
         if self.add_stream_cb.isChecked():
             profs.append({
                 "id": "stream_deck",
-                "title": "Стриминг (Beta)",
-                "short_title": "Стриминг",
+                "title": "Streaming (Beta)" if is_en else "Стриминг (Beta)",
+                "short_title": "Streaming" if is_en else "Стриминг",
                 "kind": "stream",
                 "audio_icon": "gamepad",
                 "display_mode": "simple",

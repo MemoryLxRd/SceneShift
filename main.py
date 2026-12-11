@@ -21,7 +21,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 from config import (APP_NAME, APP_TITLE, CONFIG_PATH, LOG_PATH, find_profile,
                     get_profiles, load_config, save_config)
 from core.controller import Bridge, Controller, HotkeyManager
-from ui.i18n import tr
+from ui.i18n import get_profile_display_name, tr
 from ui.icons import get_icon, make_tray_icon
 from ui.main_window import MainWindow, ask_stream_warning
 from ui.osd import OsdOverlay
@@ -78,10 +78,11 @@ class Tray(QSystemTrayIcon):
         self._menu.clear()
         self.actions.clear()
         last = self.ctrl.cfg.get("last_profile", "")
+        lang = self.ctrl.cfg.get("language", "ru")
         profiles = get_profiles(self.ctrl.cfg)
         for idx, p in enumerate(profiles):
             pid = p["id"]
-            a = QAction(p.get("title", "Профиль"), self._menu, checkable=True)
+            a = QAction(get_profile_display_name(p, lang), self._menu, checkable=True)
             a.setChecked(pid == last)
             a.triggered.connect(lambda _=False, x=pid: self.ctrl.activate(x))
             self._menu.addAction(a)
@@ -140,8 +141,9 @@ class Tray(QSystemTrayIcon):
             a.setChecked(k == pid)
         prof = find_profile(self.ctrl.cfg, pid)
         if prof:
+            lang = self.ctrl.cfg.get("language", "ru")
             self.setIcon(make_tray_icon(prof.get("kind", "pc"), self._theme))
-            self.setToolTip(f"{APP_TITLE}\n{prof.get('title', '')}")
+            self.setToolTip(f"{APP_TITLE}\n{get_profile_display_name(prof, lang)}")
 
     def quit(self):
         self.win._really_quit = True
@@ -225,7 +227,15 @@ def main():
     win.widget_requested.connect(tray.open_widget)
     win.settings_saved.connect(sync_widget_ui)
     win.wizard_requested.connect(open_wizard)
-    win.language_changed.connect(lambda _lang: (tray.rebuild_menu(), widget_win.apply_theme(cfg.get("theme", "midnight"))))
+    win.language_changed.connect(
+        lambda _lang: (
+            tray.rebuild_menu(),
+            tray.on_profile(cfg.get("last_profile", "")),
+            widget_win.apply_theme(cfg.get("theme", "midnight")),
+            widget_win.refresh_hotkeys(),
+            widget_win.on_profile_changed(cfg.get("last_profile", "")),
+        )
+    )
     widget_win.expand_requested.connect(tray.open_main)
     widget_win.lock_toggled.connect(win.sync_widget_lock)
     server.newConnection.connect(lambda: (server.nextPendingConnection(), tray.open_main()))

@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (QFrame, QGraphicsDropShadowEffect, QGridLayout,
 from config import find_profile, format_hotkey, get_profiles, save_config
 from core.controller import Controller
 from ui import next_tile_index
-from ui.i18n import tr
+from ui.i18n import get_profile_display_name, tr
 from ui.icons import draw_vector, get_icon
 from ui.themes import get_theme
 
@@ -366,9 +366,10 @@ class WidgetWindow(QWidget):
             self.force_hide()
 
     def refresh_hotkeys(self):
+        lang = self.cfg.get("language", "ru")
         for pid, tile in self.tiles.items():
             prof = find_profile(self.cfg, pid)
-            tile.title_lbl.setText((prof.get("short_title") or prof.get("title", "")) if prof else "")
+            tile.title_lbl.setText(get_profile_display_name(prof, lang, short=True) if prof else "")
             if prof and prof.get("kind") == "stream":
                 tile.hk_lbl.setVisible(False)
             else:
@@ -376,11 +377,12 @@ class WidgetWindow(QWidget):
                 tile.hk_lbl.setText(format_hotkey(prof.get("hotkey", "") if prof else ""))
 
     def on_profile_changed(self, pid: str):
+        lang = self.cfg.get("language", "ru")
         prof = find_profile(self.cfg, pid)
         if prof:
-            self.status_lbl.setText(prof.get("title", ""))
+            self.status_lbl.setText(get_profile_display_name(prof, lang))
         else:
-            self.status_lbl.setText(tr(self.cfg.get("language"), "widget_ready"))
+            self.status_lbl.setText(tr(lang, "widget_ready"))
         self._update_dot(pid)
         for k, tile in self.tiles.items():
             tile.set_active(k == pid, self._theme)
