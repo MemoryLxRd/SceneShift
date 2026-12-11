@@ -64,7 +64,6 @@
 * **Стриминг на портативку (Steam Deck):** запуск виртуального экрана для Moonlight / Apollo без лишних окон на основном мониторе и автоматический возврат на рабочий стол ПК после завершения стрима.
 
 ### Скриншоты
-
 | Профили переключения | Ожидание включения ТВ | Настройка ТВ и HDMI-CEC |
 | :---: | :---: | :---: |
-| ![Профили переключения](https://github.com/user-attachments/assets/77c637c3-6a16-4814-bae9-0d8aa6835a91) | ![Ожидание включения ТВ]([https://github.com/user-attachments/](https://github.com/user-attachments/)
+| ![Профили переключения](https://github.com/user-attachments/assets/77c637c3-6a16-4814-bae9-0d8aa6835a91) | ![Ожидание включения ТВ](https://github.com/user-attachments/assets/35a98c4d-5310-4a41-acc3-27cea338b585) | ![Настройка ТВ и HDMI-CEC](https://github.com/user-attachments/assets/0545f39e-7178-43b4-95d8-d2890410cfae) |
